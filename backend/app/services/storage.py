@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import mimetypes
 from pathlib import Path
 from typing import Protocol
@@ -9,6 +10,30 @@ from uuid import uuid4
 import httpx
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def _extract_supabase_error(response: httpx.Response) -> str:
+    """Return a short, secret-free error code/message from a Supabase error response."""
+    code = ""
+    message = ""
+    try:
+        payload = response.json()
+        if isinstance(payload, dict):
+            raw_code = payload.get("error") or payload.get("code") or ""
+            raw_msg = payload.get("message") or ""
+            code = str(raw_code).strip()[:64]
+            message = " ".join(str(raw_msg).split())[:160]
+    except ValueError:
+        message = ""
+    if code and message and message.lower() != code.lower():
+        return f"error={code} message={message}"
+    if code:
+        return f"error={code}"
+    if message:
+        return f"message={message}"
+    return "no_detail"
 
 
 class StorageError(Exception):
@@ -157,8 +182,14 @@ class SupabaseStorage:
             raise StorageError(f"Failed to upload object to Supabase Storage: {type(exc).__name__}") from exc
 
         if response.status_code >= 400:
+            detail = _extract_supabase_error(response)
+            logger.warning(
+                "supabase_storage_upload_failed status=%d %s",
+                response.status_code,
+                detail,
+            )
             raise StorageError(
-                f"Supabase Storage upload failed with status {response.status_code}."
+                f"Supabase Storage upload failed with status {response.status_code} ({detail})."
             )
         return normalized
 

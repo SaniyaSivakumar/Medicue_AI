@@ -218,3 +218,26 @@ def test_supabase_storage_headers_for_legacy_service_role_jwt():
     headers = storage._headers()
     assert headers["apikey"] == legacy_key
     assert headers["Authorization"] == f"Bearer {legacy_key}"
+
+
+def test_supabase_storage_put_404_includes_sanitized_provider_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            404,
+            json={
+                "statusCode": "404",
+                "error": "NoSuchBucket",
+                "message": "Bucket not found",
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    storage = SupabaseStorage(
+        supabase_url="https://demo.supabase.co",
+        service_role_key="sb_secret_fake_test_value",
+        bucket="medicue-private",
+        client=client,
+    )
+    with pytest.raises(StorageError, match="status 404.*error=NoSuchBucket.*Bucket not found"):
+        storage.put("patients/p1/scans/test.png", b"png-bytes", "image/png")
+    client.close()
