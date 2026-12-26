@@ -214,8 +214,18 @@ async def upload_scan(
         height=validated.height,
         processing_status=processing_status,
     )
-    db.add(scan)
-    await db.commit()
+    try:
+        db.add(scan)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        for key in (original_key, processed_key):
+            if key:
+                try:
+                    storage.delete(key)
+                except (StorageError, OSError):
+                    pass
+        raise
     await db.refresh(scan)
     return _scan_to_response(scan)
 

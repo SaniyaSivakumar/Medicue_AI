@@ -674,3 +674,114 @@ async def test_delete_patient_scan_enforces_ownership_and_auth(client: AsyncClie
         await client.delete(f"/patient/scans/{uploaded['id']}")
     ).status_code == 200
     assert (await client.get("/patient/scans")).json() == []
+
+
+@pytest.mark.asyncio
+async def test_upload_commit_failure_rolls_back_and_cleans_storage(
+    monkeypatch, temp_storage
+):
+    """When db.commit() fails, rollback occurs and both uploaded files are deleted."""
+    from types import SimpleNamespace
+    from uuid import UUID
+    from fastapi import UploadFile
+    from app.api.v1 import scans as scans_api
+
+    saved_keys: list[str] = []
+    deleted_keys: list[str] = []
+    rolled_back = False
+
+    class FakeStorage:
+        def save(self, data: bytes, subdirectory: str, extension: str) -> str:
+            key = f"{subdirectory}/obj_{len(saved_keys)}{extension}"
+            saved_keys.append(key)
+            return key
+
+        def delete(self, key: str) -> None:
+            deleted_keys.append(key)
+
+    class FailingCommitDB:
+        def add(self, obj):
+            pass
+
+        async def commit(self):
+            raise RuntimeError("simulated commit failure")
+
+        async def rollback(self):
+            nonlocal rolled_back
+            rolled_back = True
+
+        async def refresh(self, obj):
+            raise AssertionError("refresh must not run after commit failure")
+
+    monkeypatch.setattr(scans_api, "get_storage", lambda: FakeStorage())
+    fake_user = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000001"))
+    upload = UploadFile(file=io.BytesIO(_png_bytes()), filename="test.png")
+
+    with pytest.raises(RuntimeError, match="simulated commit failure"):
+        await scans_api.upload_scan(
+            file=upload,
+            scanCategory="chest-xray",
+            current_user=fake_user,
+            db=FailingCommitDB(),
+        )
+
+    assert rolled_back is True
+    assert len(saved_keys) == 2
+    assert set(deleted_keys) == set(saved_keys)
+
+
+@pytest.mark.asyncio
+async def test_upload_refresh_failure_preserves_committed_storage_objects(
+    monkeypatch, temp_storage
+):
+    """When db.commit() succeeds but db.refresh() fails, storage objects must NOT be deleted."""
+    from types import SimpleNamespace
+    from uuid import UUID
+    from fastapi import UploadFile
+    from app.api.v1 import scans as scans_api
+
+    saved_keys: list[str] = []
+    deleted_keys: list[str] = []
+    rolled_back = False
+    committed = False
+
+    class FakeStorage:
+        def save(self, data: bytes, subdirectory: str, extension: str) -> str:
+            key = f"{subdirectory}/obj_{len(saved_keys)}{extension}"
+            saved_keys.append(key)
+            return key
+
+        def delete(self, key: str) -> None:
+            deleted_keys.append(key)
+
+    class FailingRefreshDB:
+        def add(self, obj):
+            pass
+
+        async def commit(self):
+            nonlocal committed
+            committed = True
+
+        async def rollback(self):
+            nonlocal rolled_back
+            rolled_back = True
+
+        async def refresh(self, obj):
+            raise RuntimeError("simulated refresh failure")
+
+    monkeypatch.setattr(scans_api, "get_storage", lambda: FakeStorage())
+    fake_user = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000002"))
+    upload = UploadFile(file=io.BytesIO(_png_bytes()), filename="test.png")
+
+    with pytest.raises(RuntimeError, match="simulated refresh failure"):
+        await scans_api.upload_scan(
+            file=upload,
+            scanCategory="chest-xray",
+            current_user=fake_user,
+            db=FailingRefreshDB(),
+        )
+
+    assert committed is True
+    assert rolled_back is False
+    assert len(saved_keys) == 2
+    assert deleted_keys == []
