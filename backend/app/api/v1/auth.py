@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, status, Response, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from datetime import datetime, timedelta, timezone
+import logging
 import uuid
 
 from app.core.database import get_db
@@ -31,6 +32,7 @@ from app.schemas.auth import (
 from app.api.deps import require_role
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -130,13 +132,22 @@ async def patient_login(
     result = await db.execute(select(User).where(User.email == request.email))
     user = result.scalar_one_or_none()
 
-    if not user or user.role != "patient":
+    if not user:
+        logger.warning("patient_login_failed reason=user_not_found")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password.",
+        )
+
+    if user.role != "patient":
+        logger.warning("patient_login_failed reason=role_mismatch")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",
         )
 
     if not verify_password(request.password, user.password_hash):
+        logger.warning("patient_login_failed reason=password_mismatch")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",
