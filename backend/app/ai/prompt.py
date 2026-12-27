@@ -185,13 +185,16 @@ _OUT_OF_SCOPE_PATTERNS = (
 )
 
 _HEALTH_KEYWORDS_RE = re.compile(
-    r"\b(health|medical|medicine|doctor|clinic|hospital|patient|symptom|pain|fever|cough|"
-    r"blood|pressure|cholesterol|diabetes|glucose|insulin|heart|lung|chest|breath|scan|"
-    r"x-?ray|xray|radiograph|imaging|mri|ct|cancer|infection|virus|bacteria|allergy|"
-    r"asthma|kidney|liver|thyroid|vitamin|immune|mental|stress|anxiety|depression|"
-    r"bp|sugar|pulse|oxygen|bmi|weight|bone|joint|skin|stomach|gut|migraine|headache|"
-    r"disease|condition|syndrome|therapy|treatment|care|healthier|routine|test|lab|"
-    r"cbc|ecg|ekg|hemoglobin|thyroid|questions should i ask|specialist|appointment)\b",
+    r"\b(health|medical|medicines?|medications?|drugs?|side effects?|doctors?|clinics?|"
+    r"hospitals?|patients?|symptoms?|pain|fevers?|coughs?|blood|pressure|cholesterol|"
+    r"diabetes|glucose|insulin|heart|lungs?|chest|breath|scans?|x-?rays?|xrays?|"
+    r"radiographs?|imaging|mri|ct|cancer|infections?|virus|viruses|bacteria|allerg(?:y|ies)|"
+    r"asthma|kidney|kidneys|liver|thyroid|vitamins?|immune|mental|stress|anxiety|"
+    r"depression|bp|sugar|pulse|oxygen|bmi|weight|bones?|joints?|skin|stomach|gut|"
+    r"migraines?|headaches?|diseases?|conditions?|syndromes?|therap(?:y|ies)|treatments?|"
+    r"care|healthier|routine|tests?|labs?|cbc|ecg|ekg|hemoglobin|questions should i ask|"
+    r"specialists?|appointments?|anaemia|anemia|iron|deficienc(?:y|ies)|hypertension|"
+    r"fatigue|nausea|dizziness|rash(?:es)?|swelling|bleeding)\b",
     re.IGNORECASE,
 )
 

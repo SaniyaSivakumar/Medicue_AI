@@ -290,6 +290,48 @@ async def test_question_classification_categories():
     assert classify_question("How much sleep and exercise do adults need?") == "wellness"
     assert classify_question("Should I take antibiotics for my cough?") == "personal_clinical"
     assert classify_question("What is the weather forecast in Paris?") == "out_of_scope"
+    assert (
+        classify_question("What are the common symptoms of iron deficiency anaemia?")
+        == "general_health"
+    )
+    assert (
+        classify_question("What are the common symptoms of iron deficiency anemia?")
+        == "general_health"
+    )
+    assert classify_question("What are common conditions and treatments?") == "general_health"
+
+
+@pytest.mark.asyncio
+async def test_iron_deficiency_anaemia_and_anemia_reach_llm_when_kb_empty(
+    client: AsyncClient, fake_llm
+):
+    conversation_id = await _login_and_create(
+        client, _register_patient, _login_patient
+    )
+    for query in (
+        "What are the common symptoms of iron deficiency anaemia?",
+        "What are the common symptoms of iron deficiency anemia?",
+    ):
+        response = await client.post(
+            f"/patient/assistant/conversations/{conversation_id}/messages",
+            json={"content": query},
+        )
+        assert response.status_code == 201
+        body = response.json()
+        assert body["assistantMessage"]["status"] == "completed"
+        assert body["assistantMessage"]["content"] == fake_llm.response
+        assert body["assistantMessage"]["citations"] == []
+
+    assert len(fake_llm.calls) == 2
+
+    # Genuinely out-of-scope query must still return insufficient_evidence without calling LLM.
+    oos = await client.post(
+        f"/patient/assistant/conversations/{conversation_id}/messages",
+        json={"content": "What is the weather forecast in Paris?"},
+    )
+    assert oos.status_code == 201
+    assert oos.json()["assistantMessage"]["status"] == "insufficient_evidence"
+    assert len(fake_llm.calls) == 2
 
 
 @pytest.mark.asyncio
