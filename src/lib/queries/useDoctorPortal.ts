@@ -16,6 +16,12 @@ import type {
 } from "@/types";
 import type { DoctorProfileInput } from "@/lib/schemas/doctor";
 
+function resolveApiUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  if (url.startsWith("http://") || url.startsWith("https://")) return url;
+  return `${API_BASE_URL}${url}`;
+}
+
 /** Doctor case summary from backend. */
 export interface DoctorCaseItem {
   id: string;
@@ -128,8 +134,8 @@ export function useDoctorCaseDetail(caseId: string) {
         status: c.status,
         priority: c.priority,
         scanId: c.scanId,
-        imageUrl: c.imageUrl,
-        heatmapUrl: c.heatmapUrl,
+        imageUrl: resolveApiUrl(c.imageUrl),
+        heatmapUrl: resolveApiUrl(c.heatmapUrl),
         imageQuality: c.imageQuality,
         viewType: c.viewType,
         exposure: c.exposure,
@@ -513,9 +519,7 @@ export function useDoctorScanAnalysis(scanId: string) {
         );
         return {
           ...analysis,
-          heatmapUrl: analysis.heatmapUrl
-            ? `${API_BASE_URL}${analysis.heatmapUrl}`
-            : analysis.heatmapUrl,
+          heatmapUrl: resolveApiUrl(analysis.heatmapUrl) ?? null,
         };
       } catch (error) {
         if (error instanceof ApiClientError && error.status === 404) {
@@ -561,9 +565,7 @@ export function useRequestDoctorGradCam() {
       );
       return {
         ...data,
-        heatmapUrl: data.heatmapUrl.startsWith("http")
-          ? data.heatmapUrl
-          : `${API_BASE_URL}${data.heatmapUrl}`,
+        heatmapUrl: resolveApiUrl(data.heatmapUrl) ?? data.heatmapUrl,
       };
     },
     onSuccess: (_data, variables) => {

@@ -3,11 +3,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { BackButton } from "@/components/layout";
 import { XrayViewer } from "@/components/patient";
 import {
+  Select,
   Alert,
   Badge,
   Button,
@@ -25,7 +26,10 @@ import {
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   useDoctorCaseDetail,
+  useDoctorScanAnalysis,
+  useRequestDoctorGradCam,
   useUpdateCaseStatus,
+  type DoctorGradCamHeatmapResponse,
 } from "@/lib/queries/useDoctorPortal";
 import {
   doctorReportSchema,
@@ -45,9 +49,87 @@ function DoctorCaseDetailContent() {
   } = useDoctorCaseDetail(caseId);
 
   const actionMutation = useUpdateCaseStatus();
+  const gradCamMutation = useRequestDoctorGradCam();
   const [confirmAction, setConfirmAction] = useState<
     "approve_and_sign" | "reject" | null
   >(null);
+  const [selectedPathology, setSelectedPathology] = useState<string>("");
+  const [gradCamCache, setGradCamCache] = useState<
+    Record<string, DoctorGradCamHeatmapResponse & { version: number }>
+  >({});
+  const [showHeatmapOverlay, setShowHeatmapOverlay] = useState(false);
+
+  const caseScanId = caseDetail?.scanId ?? "";
+  const { data: scanAnalysis } = useDoctorScanAnalysis(caseScanId);
+
+  const pathologyOptions = useMemo(() => {
+    const scores = scanAnalysis?.confidenceValues;
+    if (!scores) return [];
+    return Object.entries(scores)
+      .filter(([, score]) => typeof score === "number" && Number.isFinite(score))
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, score]) => ({
+        value: label,
+        label: `${label} (${(score * 100).toFixed(1)}%)`,
+      }));
+  }, [scanAnalysis?.confidenceValues]);
+
+  const defaultPathology = useMemo(() => {
+    if (
+      scanAnalysis?.predictedClass &&
+      pathologyOptions.some((opt) => opt.value === scanAnalysis.predictedClass)
+    ) {
+      return scanAnalysis.predictedClass;
+    }
+    return pathologyOptions[0]?.value ?? "";
+  }, [scanAnalysis?.predictedClass, pathologyOptions]);
+
+  const effectivePathology =
+    selectedPathology &&
+    pathologyOptions.some((opt) => opt.value === selectedPathology)
+      ? selectedPathology
+      : defaultPathology;
+
+  const activeCacheKey =
+    caseScanId && effectivePathology
+      ? `${caseScanId}:${effectivePathology}`
+      : "";
+  const activeGradCam = activeCacheKey ? gradCamCache[activeCacheKey] : undefined;
+
+  const effectiveHeatmapUrl = useMemo(() => {
+    if (activeGradCam) {
+      const separator = activeGradCam.heatmapUrl.includes("?") ? "&" : "?";
+      return `${activeGradCam.heatmapUrl}${separator}v=${activeGradCam.version}`;
+    }
+    if (effectivePathology && effectivePathology === defaultPathology) {
+      return scanAnalysis?.heatmapUrl ?? caseDetail?.heatmapUrl ?? undefined;
+    }
+    return undefined;
+  }, [
+    activeGradCam,
+    caseDetail?.heatmapUrl,
+    defaultPathology,
+    effectivePathology,
+    scanAnalysis?.heatmapUrl,
+  ]);
+
+  const onGenerateGradCam = () => {
+    if (!caseScanId || !effectivePathology) return;
+    gradCamMutation.reset();
+    gradCamMutation.mutate(
+      { scanId: caseScanId, pathology: effectivePathology },
+      {
+        onSuccess: (result) => {
+          const cacheKey = `${result.scanId}:${result.pathology}`;
+          setGradCamCache((prev) => ({
+            ...prev,
+            [cacheKey]: { ...result, version: Date.now() },
+          }));
+          setShowHeatmapOverlay(true);
+        },
+      },
+    );
+  };
 
   const {
     register,
@@ -208,12 +290,106 @@ function DoctorCaseDetailContent() {
               <XrayViewer
                 title={`CASE #${caseDetail.id} · ${caseDetail.scanTitle}`}
                 imageUrl={caseDetail.imageUrl}
-                heatmapUrl={caseDetail.heatmapUrl}
+                heatmapUrl={effectiveHeatmapUrl}
+                showHeatmap={showHeatmapOverlay}
+                onShowHeatmapChange={setShowHeatmapOverlay}
                 imageQuality={caseDetail.imageQuality}
                 viewType={caseDetail.viewType}
                 exposure={caseDetail.exposure}
                 resolution={caseDetail.resolution}
               />
+
+              {caseScanId && pathologyOptions.length > 0 && (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <CardTitle className="text-base">
+                        Grad-CAM Pathology Heatmap
+                      </CardTitle>
+                      <Badge variant="info">AI Explanation Only</Badge>
+                    </div>
+                    <CardDescription>
+                      Select any of the 18 pathology labels to generate a
+                      Grad-CAM attention map from the DenseNet-121 model.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                      <div className="flex-1">
+                        <Select
+                          label="Pathology Label"
+                          options={pathologyOptions}
+                          value={effectivePathology}
+                          onChange={(e) => {
+                            setSelectedPathology(e.target.value);
+                            gradCamMutation.reset();
+                          }}
+                          disabled={gradCamMutation.isPending}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={
+                          !caseScanId ||
+                          !effectivePathology ||
+                          gradCamMutation.isPending
+                        }
+                        isLoading={gradCamMutation.isPending}
+                        loadingText="Generating..."
+                        onClick={onGenerateGradCam}
+                      >
+                        Generate Grad-CAM
+                      </Button>
+                    </div>
+
+                    {activeGradCam ? (
+                      <p className="font-sans text-xs text-charcoal/85">
+                        Active heatmap:{" "}
+                        <span className="font-semibold">
+                          {activeGradCam.pathology}
+                        </span>
+                        {activeGradCam.score !== null &&
+                          ` (${(activeGradCam.score * 100).toFixed(1)}%)`}
+                        {activeGradCam.targetLayer
+                          ? ` · Layer: ${activeGradCam.targetLayer}`
+                          : ""}
+                        . Use the{" "}
+                        <span className="font-semibold">AI Overlay</span> toggle
+                        on the viewer to show or hide it over the original
+                        X-ray.
+                      </p>
+                    ) : (
+                      effectivePathology &&
+                      effectivePathology !== defaultPathology && (
+                        <p className="font-sans text-xs text-charcoal/70">
+                          Click{" "}
+                          <span className="font-semibold">
+                            Generate Grad-CAM
+                          </span>{" "}
+                          to compute the attention heatmap for{" "}
+                          <span className="font-semibold">
+                            {effectivePathology}
+                          </span>
+                          .
+                        </p>
+                      )
+                    )}
+
+                    {gradCamMutation.isError && (
+                      <Alert variant="alert" title="Grad-CAM Unavailable">
+                        {gradCamMutation.error.message}
+                      </Alert>
+                    )}
+
+                    <p className="font-sans text-[11px] text-charcoal/70 leading-relaxed">
+                      AI explanation heatmap only — highlights regions that
+                      influenced the model score. Not a clinical diagnosis or
+                      proof of disease location.
+                    </p>
+                  </CardContent>
+                </Card>
+              )}
 
               <Card>
                 <CardHeader>

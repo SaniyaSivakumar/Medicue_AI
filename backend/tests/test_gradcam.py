@@ -1,5 +1,6 @@
 import base64
 import io
+from datetime import datetime, timezone
 from uuid import UUID
 
 import httpx
@@ -19,7 +20,7 @@ from app.ai.hosted_model import (
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.main import app
-from app.models.user import AIAnalysis, Scan
+from app.models.user import AIAnalysis, Case, Scan, User
 from app.services.comparison import TORCHXRAYVISION_PATHOLOGY_LABELS
 
 PASSWORD = "Password123"
@@ -329,5 +330,140 @@ async def test_patient_gradcam_remote_unavailable_and_ownership(monkeypatch, cle
             json={"pathology": "Effusion"},
         )
         assert forbidden.status_code == 404
+
+    await reset_hosted_adapter()
+
+
+@pytest.mark.asyncio
+async def test_doctor_gradcam_and_case_detail_heatmap(monkeypatch, clean_tables):
+    effusion_png = _png_bytes((240, 50, 10))
+    cardio_png = _png_bytes((20, 90, 230))
+
+    class FakeAdapter(HostedChestModelAdapter):
+        def __init__(self):
+            super().__init__("https://example.ngrok-free.dev", "test-key", 30.0)
+
+        async def infer_gradcam(self, image_bytes: bytes, filename: str, pathology: str):
+            return HostedGradCamResult(
+                pathology=pathology,
+                image_bytes=effusion_png if pathology == "Effusion" else cardio_png,
+                target_layer="features.denseblock4",
+                score=0.72 if pathology == "Effusion" else 0.58,
+            )
+
+    await reset_hosted_adapter()
+    monkeypatch.setattr(hosted_model, "_adapter", FakeAdapter())
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as patient_client, \
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as doctor_client, \
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as other_doctor_client:
+
+        scan_id = await _register_and_seed_chest_scan(patient_client, "doccase@example.com")
+
+        # Register & login authorized doctor
+        doc_reg = await doctor_client.post(
+            "/doctor/auth/register",
+            json={
+                "fullName": "Dr. Authorized",
+                "email": "dr.auth@example.com",
+                "phone": "+919000000010",
+                "password": PASSWORD,
+                "confirmPassword": PASSWORD,
+                "specialty": "Radiology",
+                "registrationNumber": "TN-AUTH-001",
+            },
+        )
+        assert doc_reg.status_code == 201
+        doc_login = await doctor_client.post(
+            "/doctor/auth/login",
+            json={"email": "dr.auth@example.com", "password": PASSWORD},
+        )
+        assert doc_login.status_code == 200
+
+        # Register & login unauthorized doctor
+        other_reg = await other_doctor_client.post(
+            "/doctor/auth/register",
+            json={
+                "fullName": "Dr. Unauthorized",
+                "email": "dr.other@example.com",
+                "phone": "+919000000011",
+                "password": PASSWORD,
+                "confirmPassword": PASSWORD,
+                "specialty": "Cardiology",
+                "registrationNumber": "TN-OTHER-002",
+            },
+        )
+        assert other_reg.status_code == 201
+        other_login = await other_doctor_client.post(
+            "/doctor/auth/login",
+            json={"email": "dr.other@example.com", "password": PASSWORD},
+        )
+        assert other_login.status_code == 200
+
+        # Link authorized doctor to patient via a Case (with case.heatmap_url initially None)
+        async with AsyncSessionLocal() as db:
+            scan = (await db.execute(select(Scan).where(Scan.id == UUID(scan_id)))).scalar_one()
+            doctor = (
+                await db.execute(select(User).where(User.email == "dr.auth@example.com"))
+            ).scalar_one()
+            case = Case(
+                patient_id=scan.patient_id,
+                doctor_id=doctor.id,
+                scan_id=str(scan.id),
+                scan_title=scan.title,
+                scan_category=scan.scan_category or "chest-xray",
+                submitted_at=datetime.now(timezone.utc),
+                status="pending_review",
+                image_url=f"/doctor/scans/{scan.id}/image",
+                heatmap_url=None,
+            )
+            db.add(case)
+            await db.commit()
+            await db.refresh(case)
+            case_id = str(case.id)
+
+        # Unauthorized doctor is blocked (403)
+        unauth_res = await other_doctor_client.post(
+            f"/doctor/scans/{scan_id}/analysis/gradcam",
+            json={"pathology": "Effusion"},
+        )
+        assert unauth_res.status_code == 403
+
+        # Authorized doctor generates default Grad-CAM (Effusion)
+        doc_gen = await doctor_client.post(
+            f"/doctor/scans/{scan_id}/analysis/gradcam",
+            json={},
+        )
+        assert doc_gen.status_code == 200
+        body = doc_gen.json()
+        assert body["pathology"] == "Effusion"
+        assert body["gradCamAvailable"] is True
+        assert body["heatmapUrl"].startswith(f"/doctor/scans/{scan_id}/analysis/heatmap")
+
+        # Doctor fetches generated heatmap image
+        hm_img = await doctor_client.get(
+            f"/doctor/scans/{scan_id}/analysis/heatmap",
+            params={"pathology": "Effusion"},
+        )
+        assert hm_img.status_code == 200
+        assert hm_img.content == effusion_png
+
+        # Case detail now exposes the stored AIAnalysis heatmap URL even though case.heatmap_url is None
+        case_res = await doctor_client.get(f"/doctor/cases/{case_id}")
+        assert case_res.status_code == 200
+        assert case_res.json()["heatmapUrl"] == f"/doctor/scans/{scan_id}/analysis/heatmap"
+
+        # Alternate pathology stored separately
+        cardio_res = await doctor_client.post(
+            f"/doctor/scans/{scan_id}/analysis/gradcam",
+            json={"pathology": "Cardiomegaly"},
+        )
+        assert cardio_res.status_code == 200
+        cardio_img = await doctor_client.get(
+            f"/doctor/scans/{scan_id}/analysis/heatmap",
+            params={"pathology": "Cardiomegaly"},
+        )
+        assert cardio_img.status_code == 200
+        assert cardio_img.content == cardio_png
 
     await reset_hosted_adapter()
