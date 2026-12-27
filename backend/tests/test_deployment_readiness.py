@@ -24,6 +24,23 @@ def test_normalize_database_url_and_dialect_detection():
     assert normalize_database_url("sqlite+aiosqlite:///./medicue.db") == (
         "sqlite+aiosqlite:///./medicue.db"
     )
+    for mode in ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"):
+        assert normalize_database_url(
+            f"postgresql://user:pass@host:5432/postgres?sslmode={mode}&application_name=medicue"
+        ) == f"postgresql+asyncpg://user:pass@host:5432/postgres?ssl={mode}&application_name=medicue"
+
+    # Explicit ssl= parameter must not be overwritten by sslmode=
+    assert normalize_database_url(
+        "postgresql+asyncpg://user:pass@host:5432/postgres?ssl=verify-full&sslmode=require"
+    ) == "postgresql+asyncpg://user:pass@host:5432/postgres?ssl=verify-full"
+
+    # Unsupported or empty sslmode values must raise ValueError
+    for bad_mode in ("", "invalid", "strict"):
+        with pytest.raises(ValueError, match="Unsupported sslmode"):
+            normalize_database_url(
+                f"postgresql+asyncpg://user:pass@host:5432/postgres?sslmode={bad_mode}"
+            )
+
     assert is_sqlite_url("sqlite+aiosqlite:///./medicue.db") is True
     assert is_sqlite_url("postgresql+asyncpg://user:pass@host:5432/db") is False
 
