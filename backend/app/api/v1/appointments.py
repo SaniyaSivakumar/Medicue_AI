@@ -154,6 +154,7 @@ def _case_to_detail_response(
     ai_findings: list[dict] | None = None,
     previous_scans: list | None = None,
     previous_reports: list | None = None,
+    heatmap_url: str | None = None,
 ) -> DoctorCaseDetailResponse:
     return DoctorCaseDetailResponse(
         id=str(case.id),
@@ -166,7 +167,7 @@ def _case_to_detail_response(
         priority=case.priority,
         scanId=case.scan_id or "",
         imageUrl=case.image_url,
-        heatmapUrl=case.heatmap_url,
+        heatmapUrl=heatmap_url if heatmap_url is not None else case.heatmap_url,
         imageQuality=None,
         viewType=None,
         exposure=None,
@@ -588,6 +589,7 @@ async def get_doctor_case_detail(
 
     # Load real stored AI findings (never fabricated)
     ai_findings: list[dict] = []
+    analysis_heatmap_url: str | None = None
     if case.scan_id:
         try:
             case_scan_uuid = uuid.UUID(case.scan_id)
@@ -605,6 +607,11 @@ async def get_doctor_case_detail(
             )
             analysis = analysis_res.scalar_one_or_none()
             if analysis and analysis.status == "completed":
+                if analysis.heatmap_storage_key:
+                    if analysis.heatmap_storage_key.startswith(("http://", "https://")):
+                        analysis_heatmap_url = analysis.heatmap_storage_key
+                    else:
+                        analysis_heatmap_url = f"/doctor/scans/{case_scan_uuid}/analysis/heatmap"
                 confidence_values = analysis.confidence_values or {}
                 if isinstance(confidence_values, dict):
                     for label, score in confidence_values.items():
@@ -672,6 +679,7 @@ async def get_doctor_case_detail(
         ai_findings=ai_findings,
         previous_scans=previous_scans,
         previous_reports=previous_reports,
+        heatmap_url=analysis_heatmap_url,
     )
 
 
