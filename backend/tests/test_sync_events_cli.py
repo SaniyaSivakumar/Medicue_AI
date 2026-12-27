@@ -23,6 +23,10 @@ def test_classify_error_category_is_generic():
     assert sync_events.classify_error_category("HTTPStatusError", "403 Forbidden") == "http_status_error"
     assert sync_events.classify_error_category("InvalidPasswordError", "pw=nope") == "database_auth_error"
     assert sync_events.classify_error_category("UnsafeUrlError", "blocked") == "unsafe_url"
+    assert sync_events.classify_error_category("TypeError", "connect() got an unexpected keyword argument 'sslmode'") == "invalid_url_parameter"
+    assert sync_events.classify_error_category("gaierror", "Name or service not known") == "dns_resolution_error"
+    assert sync_events.classify_error_category("SSLError", "certificate verify failed") == "ssl_error"
+    assert sync_events.classify_error_category("ConnectionRefusedError", "refused") == "connection_refused"
     assert sync_events.classify_error_category("WeirdError", "opaque") == "unexpected_error"
 
 

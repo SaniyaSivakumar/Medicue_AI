@@ -31,6 +31,8 @@ def classify_error_category(error_type: str, message: str = "") -> str:
     m = (message or "").lower()
     combined = f"{t} {m}"
 
+    if "unexpected keyword" in m or "sslmode" in m:
+        return "invalid_url_parameter"
     if "timeout" in combined:
         return "timeout"
     if "unsafeurl" in combined or "redirect" in combined or "ssrf" in combined:
@@ -39,7 +41,13 @@ def classify_error_category(error_type: str, message: str = "") -> str:
         return "http_status_error"
     if "invalidpassword" in combined or "authentication" in combined or "permission" in combined:
         return "database_auth_error"
-    if "connect" in combined or "dns" in combined or "gaierror" in combined or "transport" in combined:
+    if "gaierror" in combined or "name or service not known" in m or "nodename nor servname" in m:
+        return "dns_resolution_error"
+    if "sslerror" in combined or "certificate" in m:
+        return "ssl_error"
+    if "connectionrefused" in combined:
+        return "connection_refused"
+    if "connect" in combined or "dns" in combined or "transport" in combined:
         return "connection_error"
     if "sqlalchemy" in combined or "asyncpg" in combined or "integrity" in combined or "operationalerror" in combined:
         return "database_error"
