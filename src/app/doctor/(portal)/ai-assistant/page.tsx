@@ -106,6 +106,8 @@ export default function DoctorAiAssistantPage() {
       sender: m.role === "user" ? "patient" : "assistant",
       content: m.content ?? "",
       timestamp: m.createdAt,
+      status: m.status,
+      errorMessage: m.errorMessage ?? undefined,
     }));
     if (persisted.length === 0 && optimisticMessages.length === 0) {
       return INITIAL_DOCTOR_MESSAGES;
@@ -313,6 +315,10 @@ export default function DoctorAiAssistantPage() {
                         <p className="whitespace-pre-wrap break-words">
                           {msg.content}
                         </p>
+                      ) : !msg.content && msg.errorMessage ? (
+                        <Alert variant="alert" title="Assistant Unavailable">
+                          {msg.errorMessage}
+                        </Alert>
                       ) : (
                         <ChatMarkdown content={msg.content} />
                       )}

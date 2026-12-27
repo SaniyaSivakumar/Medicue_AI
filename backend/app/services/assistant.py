@@ -1,6 +1,10 @@
+import logging
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.llm import LLMUnavailableError
+from app.ai.llm import LLMError, LLMUnavailableError
+
+logger = logging.getLogger(__name__)
 from app.ai.prompt import (
     EMERGENCY_GUIDANCE,
     INSUFFICIENT_EVIDENCE_MESSAGE,
@@ -97,7 +101,20 @@ async def process_message(
                     citations=citations,
                     error_message=str(exc),
                 )
-            except Exception:
+            except LLMError as exc:
+                assistant_message = ChatMessage(
+                    conversation_id=conversation.id,
+                    role="assistant",
+                    status="failed",
+                    content=None,
+                    citations=citations,
+                    error_message=str(exc),
+                )
+            except Exception as exc:
+                logger.warning(
+                    "assistant_message_failed error_type=%s",
+                    type(exc).__name__,
+                )
                 assistant_message = ChatMessage(
                     conversation_id=conversation.id,
                     role="assistant",

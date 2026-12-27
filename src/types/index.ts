@@ -184,6 +184,8 @@ export interface AiChatMessage {
   content: string;
   timestamp: string;
   isPlaceholderNotice?: boolean;
+  status?: string;
+  errorMessage?: string;
 }
 
 export interface DoctorSummary {

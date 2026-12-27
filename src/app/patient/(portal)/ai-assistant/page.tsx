@@ -79,8 +79,10 @@ function PatientAiAssistantContent() {
   const chatMutation = useSendAiAssistantMessage();
   const [localMessages, setLocalMessages] = useState<AiChatMessage[]>([]);
   const [selectedScanId, setSelectedScanId] = useState(initialScanId);
+  const [localError, setLocalError] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const isBusy = createConversation.isPending || chatMutation.isPending;
 
   const {
     register,
@@ -122,6 +124,8 @@ function PatientAiAssistantContent() {
       sender: m.role === "user" ? "patient" : "assistant",
       content: m.content ?? "",
       timestamp: m.createdAt,
+      status: m.status,
+      errorMessage: m.errorMessage ?? undefined,
     }));
   }, [selectedConversationId, conversationDetailQuery.data]);
 
@@ -132,8 +136,9 @@ function PatientAiAssistantContent() {
 
   const sendMessage = useCallback(async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || chatMutation.isPending) return;
+    if (!trimmed || isBusy) return;
 
+    setLocalError(null);
     const timestamp = new Date().toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
@@ -160,8 +165,13 @@ function PatientAiAssistantContent() {
         });
         convId = result.id;
         setSelectedConversationId(convId);
-      } catch {
+      } catch (err) {
         setLocalMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+        setLocalError(
+          err instanceof Error
+            ? err.message
+            : "Unable to create a new conversation. Please try again.",
+        );
         return;
       }
     }
@@ -175,11 +185,16 @@ function PatientAiAssistantContent() {
           // from backendMessages after the query invalidation refetch.
           setLocalMessages([]);
         },
+        onError: (err) => {
+          setLocalMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+          setLocalError(err.message);
+        },
       },
     );
   }, [
     chatMutation,
     createConversation,
+    isBusy,
     selectedConversationId,
     selectedScanId,
     reset,
@@ -299,7 +314,7 @@ function PatientAiAssistantContent() {
             <Select
               label="Conversation"
               placeholder="Select or create a conversation"
-              disabled={chatMutation.isPending}
+              disabled={isBusy}
               options={conversationOptions}
               value={selectedConversationId ?? "new"}
               onChange={handleConversationChange}
@@ -335,18 +350,20 @@ function PatientAiAssistantContent() {
             </p>
           </div>
 
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={chatMutation.isPending}
-            onClick={() => {
-              setSelectedConversationId(null);
-              setLocalMessages([]);
-              setVoiceError(null);
-              chatMutation.reset();
-            }}
-          >
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={isBusy}
+              onClick={() => {
+                setSelectedConversationId(null);
+                setLocalMessages([]);
+                setLocalError(null);
+                setVoiceError(null);
+                chatMutation.reset();
+                createConversation.reset();
+              }}
+            >
             <Icon name="trash" size={14} />
             <span>Clear Chat</span>
           </Button>
@@ -382,6 +399,10 @@ function PatientAiAssistantContent() {
                       <p className="whitespace-pre-wrap break-words">
                         {msg.content}
                       </p>
+                    ) : !msg.content && msg.errorMessage ? (
+                      <Alert variant="alert" title="Assistant Unavailable">
+                        {msg.errorMessage}
+                      </Alert>
                     ) : (
                       <ChatMarkdown content={msg.content} />
                     )}
@@ -414,7 +435,7 @@ function PatientAiAssistantContent() {
               <button
                 key={prompt}
                 type="button"
-                disabled={chatMutation.isPending}
+                disabled={isBusy}
                 onClick={() => sendMessage(prompt)}
                 className="px-3 py-1.5 rounded-md border border-navy-grey bg-ice-blue/60 text-xs font-sans text-charcoal hover:bg-ice-blue hover:border-medical-blue active:bg-navy-grey/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-medical-blue disabled:opacity-50 cursor-pointer transition-colors duration-150"
               >
@@ -438,7 +459,7 @@ function PatientAiAssistantContent() {
               <Input
                 aria-label="Ask MediCue AI a question"
                 placeholder="Ask MediCue AI about your scan or report..."
-                disabled={chatMutation.isPending}
+                disabled={isBusy}
                 error={errors.message?.message}
                 {...register("message")}
               />
@@ -461,7 +482,7 @@ function PatientAiAssistantContent() {
                 type="submit"
                 variant="primary"
                 size="md"
-                isLoading={chatMutation.isPending}
+                isLoading={isBusy}
                 loadingText="Sending..."
               >
                 <Icon name="send" size={15} />
@@ -470,10 +491,10 @@ function PatientAiAssistantContent() {
             </div>
           </form>
 
-          {chatMutation.isError && (
+          {(localError || chatMutation.isError) && (
             <div className="px-4 pb-4">
               <Alert variant="alert" title="Unable to Send Message">
-                {chatMutation.error.message}
+                {localError || chatMutation.error?.message}
               </Alert>
             </div>
           )}

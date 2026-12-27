@@ -574,3 +574,126 @@ def fake_llm():
         yield llm
     finally:
         app.dependency_overrides.pop(get_llm_service, None)
+
+
+@pytest.mark.asyncio
+async def test_llm_service_missing_api_key_for_hosted_endpoint(monkeypatch):
+    from app.ai.llm import LLMUnavailableError
+
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setattr(settings, "LLM_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setattr(settings, "LLM_MODEL", "openai/gpt-oss-20b")
+    monkeypatch.setattr(settings, "LLM_API_KEY", "")
+
+    with pytest.raises(LLMUnavailableError, match="LLM_API_KEY"):
+        await LLMService().generate([{"role": "user", "content": "hello"}])
+
+
+@pytest.mark.asyncio
+async def test_llm_service_error_classification(monkeypatch):
+    from app.ai.llm import LLMUnavailableError
+
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setattr(settings, "LLM_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setattr(settings, "LLM_MODEL", "openai/gpt-oss-20b")
+    monkeypatch.setattr(settings, "LLM_API_KEY", "test-secret-key")
+
+    real_async_client = httpx.AsyncClient
+
+    def _mock_client(handler):
+        def _factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return real_async_client(*args, **kwargs)
+
+        return _factory
+
+    # 401 -> LLMUnavailableError (auth)
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        _mock_client(lambda req: httpx.Response(401, json={"error": {"message": "bad key"}})),
+    )
+    with pytest.raises(LLMUnavailableError, match="authentication"):
+        await LLMService().generate([{"role": "user", "content": "hi"}])
+
+    # 429 -> LLMError (rate limit)
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        _mock_client(lambda req: httpx.Response(429, json={"error": {"message": "slow down"}})),
+    )
+    with pytest.raises(LLMError, match="rate limit"):
+        await LLMService().generate([{"role": "user", "content": "hi"}])
+
+    # Timeout -> LLMError
+    def _timeout(req):
+        raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_client(_timeout))
+    with pytest.raises(LLMError, match="timed out"):
+        await LLMService().generate([{"role": "user", "content": "hi"}])
+
+    # Malformed JSON -> LLMError
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        _mock_client(lambda req: httpx.Response(200, json={"unexpected": True})),
+    )
+    with pytest.raises(LLMError, match="Malformed"):
+        await LLMService().generate([{"role": "user", "content": "hi"}])
+
+    # Empty content (e.g., reasoning token exhaustion) -> LLMError
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        _mock_client(
+            lambda req: httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"content": "", "reasoning": "thinking..."},
+                            "finish_reason": "length",
+                        }
+                    ]
+                },
+            )
+        ),
+    )
+    with pytest.raises(LLMError, match="empty response"):
+        await LLMService().generate([{"role": "user", "content": "hi"}])
+
+
+@pytest.mark.asyncio
+async def test_doctor_failed_request_persists_sanitized_error(client: AsyncClient):
+    class RateLimitLLM:
+        async def generate(self, messages):
+            raise LLMError("AI assistant rate limit reached. Please wait a moment and try again.")
+
+    app.dependency_overrides[get_llm_service] = lambda: RateLimitLLM()
+    try:
+        await _register_doctor(client)
+        await _login_doctor(client)
+        conversation_id = (
+            await client.post("/doctor/assistant/conversations", json={"title": "Error check"})
+        ).json()["id"]
+
+        res = await client.post(
+            f"/doctor/assistant/conversations/{conversation_id}/messages",
+            json={"content": "What is cardiomegaly?"},
+        )
+        assert res.status_code == 201
+        body = res.json()
+        assert body["assistantMessage"]["status"] == "failed"
+        assert body["assistantMessage"]["content"] is None
+        assert "rate limit" in body["assistantMessage"]["errorMessage"].lower()
+
+        history = await client.get(f"/doctor/assistant/conversations/{conversation_id}")
+        assert history.status_code == 200
+        detail = history.json()
+        assert detail["messageCount"] == 2
+        assistant_msg = next(m for m in detail["messages"] if m["role"] == "assistant")
+        assert assistant_msg["status"] == "failed"
+        assert "rate limit" in assistant_msg["errorMessage"].lower()
+    finally:
+        app.dependency_overrides.pop(get_llm_service, None)
