@@ -348,6 +348,7 @@ class CommunityProgram(Base, TimestampMixin):
     organizer = Column(String(255), nullable=False)
     description = Column(Text, nullable=False)
     location = Column(String(255), nullable=False)
+    district = Column(String(100), nullable=True, index=True)
     city = Column(String(100), nullable=True, index=True)
     state = Column(String(100), nullable=True, index=True)
     country = Column(String(100), nullable=True, default="India")

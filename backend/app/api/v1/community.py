@@ -45,6 +45,10 @@ from app.services.event_discovery.collector import (
     seed_default_sources,
 )
 from app.services.event_discovery.security import safe_external_url
+from app.services.event_discovery.tn_districts import (
+    infer_tn_district_from_text,
+    normalize_tn_district,
+)
 
 router = APIRouter()
 
@@ -116,6 +120,7 @@ def _community_program_to_response(program: CommunityProgram) -> CommunityProgra
         organizer=program.organizer,
         description=program.description,
         location=program.location,
+        district=program.district or infer_tn_district_from_text(program.city, program.location),
         city=program.city,
         state=program.state,
         country=program.country or "India",
@@ -155,6 +160,7 @@ async def _list_active_programs(
     response: Response | None = None,
     q: Optional[str] = None,
     state: Optional[str] = None,
+    district: Optional[str] = None,
     city: Optional[str] = None,
     mode: Optional[str] = None,
     cost: Optional[str] = None,
@@ -196,20 +202,35 @@ async def _list_active_programs(
     filtered: list[CommunityProgram] = []
     q_norm = (q or "").strip().lower()
     state_norm = (state or "").strip().lower()
+    district_raw = (district or "").strip()
+    district_canonical = normalize_tn_district(district_raw)
+    district_norm = (district_canonical or district_raw).lower()
     city_norm = (city or "").strip().lower()
     mode_norm = (mode or "").strip().lower()
     cost_norm = (cost or "").strip().lower()
     org_norm = (organizer or "").strip().lower()
 
     for p in programs:
+        resolved_district = p.district or infer_tn_district_from_text(p.city, p.location)
         if q_norm:
             haystack = " ".join(
-                [p.title or "", p.organizer or "", p.description or "", p.location or "", p.city or "", p.state or ""]
+                [
+                    p.title or "",
+                    p.organizer or "",
+                    p.description or "",
+                    p.location or "",
+                    resolved_district or "",
+                    p.city or "",
+                    p.state or "",
+                ]
             ).lower()
             if q_norm not in haystack:
                 continue
         if state_norm and (p.state or "").lower() != state_norm:
             continue
+        if district_norm:
+            if (resolved_district or "").lower() != district_norm:
+                continue
         if city_norm and city_norm not in (p.city or p.location or "").lower():
             continue
         if mode_norm and (p.delivery_mode or "offline").lower() != mode_norm:
@@ -268,6 +289,7 @@ async def list_medical_camps(
     response: Response,
     q: Optional[str] = None,
     state: Optional[str] = None,
+    district: Optional[str] = None,
     city: Optional[str] = None,
     mode: Optional[str] = None,
     cost: Optional[str] = None,
@@ -287,6 +309,7 @@ async def list_medical_camps(
         response=response,
         q=q,
         state=state,
+        district=district,
         city=city,
         mode=mode,
         cost=cost,
@@ -308,6 +331,7 @@ async def list_health_workshops(
     response: Response,
     q: Optional[str] = None,
     state: Optional[str] = None,
+    district: Optional[str] = None,
     city: Optional[str] = None,
     mode: Optional[str] = None,
     cost: Optional[str] = None,
@@ -327,6 +351,7 @@ async def list_health_workshops(
         response=response,
         q=q,
         state=state,
+        district=district,
         city=city,
         mode=mode,
         cost=cost,
@@ -348,6 +373,7 @@ async def list_healthcare_events(
     response: Response,
     q: Optional[str] = None,
     state: Optional[str] = None,
+    district: Optional[str] = None,
     city: Optional[str] = None,
     mode: Optional[str] = None,
     cost: Optional[str] = None,
@@ -367,6 +393,7 @@ async def list_healthcare_events(
         response=response,
         q=q,
         state=state,
+        district=district,
         city=city,
         mode=mode,
         cost=cost,

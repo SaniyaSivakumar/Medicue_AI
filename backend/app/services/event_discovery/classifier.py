@@ -9,6 +9,51 @@ import hashlib
 import re
 from datetime import datetime, timezone
 
+_EXCLUSION_PATTERNS = (
+    r"\brecruitment\b",
+    r"\bvacanc(y|ies)\b",
+    r"\bvacant\s+post(s)?\b",
+    r"\bwalk[- ]in\s+interview\b",
+    r"\bselected\s+candidates?\b",
+    r"\bshortlisted\s+candidates?\b",
+    r"\bapplications?\s+(are\s+)?invited\b",
+    r"\bjob\s+(notification|opening|posting)\b",
+    r"\bengagement\s+of\b.*\b(staff|doctor|nurse|officer|worker)\b",
+    r"\be-?tender\b",
+    r"\btender\s+(notice|notification|document|invited)\b",
+    r"\bquotation\s+(invited|notice)\b",
+    r"\bprocurement\b",
+    r"\bauction\s+notice\b",
+    r"\bveterinary\b",
+    r"\banimal\s+(husbandry|health|camp|welfare)\b",
+    r"\blivestock\b",
+    r"\bcattle\s+(camp|health)\b",
+    r"\bfoot\s+and\s+mouth\b",
+    r"\brabies\s+vaccination\s+for\s+(dogs|animals|pets)\b",
+)
+
+_CANCELLATION_PATTERNS = (
+    r"\bcancelled\b",
+    r"\bcanceled\b",
+    r"\bcalled\s+off\b",
+    r"\bstanding\s+cancelled\b",
+    r"\bwithdrawn\b",
+)
+
+_POSTPONEMENT_PATTERNS = (
+    r"\bpostponed\b",
+    r"\brescheduled\b",
+    r"\bdeferred\b",
+    r"\bnew\s+date\s+(will\s+be|to\s+be)\s+(announced|notified|intimated)\b",
+)
+
+_TENTATIVE_PATTERNS = (
+    r"\btentative\b",
+    r"\bprovisional\s+(schedule|list|calendar)\b",
+    r"\bannual\s+schedule\b",
+    r"\bschedule\s+calendar\b",
+)
+
 _CAMP_PATTERNS = (
     r"\bmedical camp\b",
     r"\bhealth camp\b",
@@ -195,13 +240,54 @@ def trust_label_for_level(trust_level: str | None) -> str:
     )
 
 
+def is_excluded_announcement(title: str, description: str = "") -> bool:
+    """Return True for recruitment, tenders, veterinary camps, and unrelated notices."""
+    title_l = (title or "").strip().lower()
+    if any(re.search(p, title_l) for p in _EXCLUSION_PATTERNS):
+        return True
+    desc_l = (description or "").strip().lower()
+    if desc_l and any(
+        re.search(p, desc_l)
+        for p in (
+            r"\bveterinary\s+(camp|health)\b",
+            r"\banimal\s+husbandry\b",
+            r"\blivestock\s+(camp|health)\b",
+            r"\be-?tender\b",
+            r"\bselected\s+candidates?\b",
+            r"\bwalk[- ]in\s+interview\b",
+        )
+    ):
+        return True
+    return False
+
+
+def detect_cancellation(title: str, description: str = "") -> bool:
+    """Return True only when source text explicitly confirms cancellation."""
+    text = f"{title} {description}".lower()
+    return any(re.search(p, text) for p in _CANCELLATION_PATTERNS)
+
+
+def detect_postponement(title: str, description: str = "") -> bool:
+    """Return True when source text explicitly indicates postponement or rescheduling."""
+    text = f"{title} {description}".lower()
+    return any(re.search(p, text) for p in _POSTPONEMENT_PATTERNS)
+
+
+def is_tentative_schedule(title: str, description: str = "") -> bool:
+    """Return True when an announcement is a tentative/provisional schedule sheet."""
+    text = f"{title} {description}".lower()
+    return any(re.search(p, text) for p in _TENTATIVE_PATTERNS)
+
+
 def classify_event(title: str, description: str = "") -> str | None:
     """Classify an event into medical_camp, health_workshop, or healthcare_event.
 
-    Checks the event title first to avoid misclassifying generic news or programme
-    descriptions that happen to mention a healthcare keyword. Returns None when
-    the published text does not clearly support a category.
+    Excludes recruitment, tenders, veterinary camps, and generic news first.
+    Checks the event title first to avoid misclassifying unrelated notices.
+    Returns None when the published text does not clearly support a category.
     """
+    if is_excluded_announcement(title, description):
+        return None
     title_l = (title or "").strip().lower()
     if any(re.search(p, title_l) for p in _CAMP_PATTERNS):
         return "medical_camp"

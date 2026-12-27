@@ -10,6 +10,8 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import urllib.robotparser
+from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from bs4 import BeautifulSoup
@@ -175,3 +177,65 @@ def sanitize_html_text(raw_html: str | None, max_length: int = 2000) -> str:
     text = soup.get_text(" ", strip=True)
     text = re.sub(r"\s+", " ", text).strip()
     return text[:max_length]
+
+
+@dataclass(frozen=True)
+class RobotsCheckResult:
+    http_status: int | None
+    status: str  # allowed | disallowed | no_content_unrestricted | not_found_unrestricted | restricted | unknown
+    allowed: bool | None
+    interpretation: str
+
+
+def evaluate_robots_txt(
+    http_status: int | None,
+    body: str,
+    target_url: str,
+    user_agent: str = COLLECTOR_USER_AGENT,
+) -> RobotsCheckResult:
+    """Interpret a robots.txt response accurately without equating 204/404 to explicit Allow rules."""
+    if http_status == 200 and (body or "").strip():
+        rp = urllib.robotparser.RobotFileParser()
+        rp.parse(body.splitlines())
+        can_ua = rp.can_fetch(user_agent, target_url)
+        can_star = rp.can_fetch("*", target_url)
+        if can_ua and can_star:
+            return RobotsCheckResult(
+                http_status=200,
+                status="allowed",
+                allowed=True,
+                interpretation="robots.txt returned explicit rules permitting access.",
+            )
+        return RobotsCheckResult(
+            http_status=200,
+            status="disallowed",
+            allowed=False,
+            interpretation="robots.txt explicitly disallows access to this URL.",
+        )
+    if http_status == 204:
+        return RobotsCheckResult(
+            http_status=204,
+            status="no_content_unrestricted",
+            allowed=True,
+            interpretation="Empty HTTP 204 response (no robots.txt rules published; not an explicit Allow directive).",
+        )
+    if http_status == 404:
+        return RobotsCheckResult(
+            http_status=404,
+            status="not_found_unrestricted",
+            allowed=True,
+            interpretation="HTTP 404 (no robots.txt file published; not an explicit Allow directive).",
+        )
+    if http_status in (401, 403):
+        return RobotsCheckResult(
+            http_status=http_status,
+            status="restricted",
+            allowed=False,
+            interpretation=f"robots.txt returned HTTP {http_status} (access restricted).",
+        )
+    return RobotsCheckResult(
+        http_status=http_status,
+        status="unknown",
+        allowed=None,
+        interpretation=f"robots.txt status could not be determined (HTTP {http_status}).",
+    )

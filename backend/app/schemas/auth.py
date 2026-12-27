@@ -1021,6 +1021,7 @@ class CommunityProgramResponse(BaseModel):
     organizer: str
     description: str
     location: str
+    district: Optional[str] = None
     city: Optional[str] = None
     state: Optional[str] = None
     country: Optional[str] = "India"
@@ -1085,6 +1086,7 @@ class CommunityProgramCreateRequest(BaseModel):
     organizer: str = Field(min_length=2, max_length=255)
     description: str = Field(min_length=2, max_length=4000)
     location: str = Field(min_length=2, max_length=255)
+    district: Optional[str] = Field(default=None, max_length=100)
     startsAt: str
     endsAt: str
     registrationUrl: Optional[str] = Field(max_length=500, default=None)
@@ -1105,6 +1107,7 @@ class CommunityProgramUpdateRequest(BaseModel):
     organizer: Optional[str] = Field(default=None, min_length=2, max_length=255)
     description: Optional[str] = Field(default=None, min_length=2, max_length=4000)
     location: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    district: Optional[str] = Field(default=None, max_length=100)
     startsAt: Optional[str] = None
     endsAt: Optional[str] = None
     registrationUrl: Optional[str] = Field(default=None, max_length=500)

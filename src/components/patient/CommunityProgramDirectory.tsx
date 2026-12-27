@@ -21,6 +21,7 @@ import {
   Spinner,
   Textarea,
 } from "@/components/ui";
+import { TN_DISTRICT_OPTIONS } from "@/lib/constants/tnDistricts";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   usePatientCommunityPrograms,
@@ -154,6 +155,7 @@ export function CommunityProgramDirectory({
 }: CommunityProgramDirectoryProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [stateFilter, setStateFilter] = useState("");
+  const [districtFilter, setDistrictFilter] = useState("");
   const [locationQuery, setLocationQuery] = useState("");
   const [modeFilter, setModeFilter] = useState("");
   const [costFilter, setCostFilter] = useState("");
@@ -177,6 +179,7 @@ export function CommunityProgramDirectory({
   } = usePatientCommunityPrograms(programType, {
     q: searchQuery || undefined,
     state: stateFilter || undefined,
+    district: districtFilter || undefined,
     city: locationQuery || undefined,
     mode: modeFilter || undefined,
     cost: costFilter || undefined,
@@ -208,6 +211,7 @@ export function CommunityProgramDirectory({
   const hasActiveFilters = Boolean(
     searchQuery.trim() ||
       stateFilter ||
+      districtFilter ||
       locationQuery.trim() ||
       modeFilter ||
       costFilter ||
@@ -229,6 +233,7 @@ export function CommunityProgramDirectory({
   const resetFilters = () => {
     setSearchQuery("");
     setStateFilter("");
+    setDistrictFilter("");
     setLocationQuery("");
     setModeFilter("");
     setCostFilter("");
@@ -336,6 +341,18 @@ export function CommunityProgramDirectory({
               options={STATE_OPTIONS}
               value={stateFilter}
               onChange={(e) => setStateFilter(e.target.value)}
+            />
+            <Select
+              label="District (Tamil Nadu)"
+              placeholder="All 38 Districts"
+              options={TN_DISTRICT_OPTIONS}
+              value={districtFilter}
+              onChange={(e) => {
+                setDistrictFilter(e.target.value);
+                if (e.target.value && !stateFilter) {
+                  setStateFilter("Tamil Nadu");
+                }
+              }}
             />
             <Input
               label="City / Location"

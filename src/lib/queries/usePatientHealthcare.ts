@@ -156,6 +156,7 @@ const COMMUNITY_ENDPOINT_MAP: Record<CommunityProgramType, string> = {
 export interface CommunityProgramFilters {
   q?: string;
   state?: string;
+  district?: string;
   city?: string;
   mode?: string;
   cost?: string;
@@ -180,6 +181,7 @@ export function usePatientCommunityPrograms(
       const params = new URLSearchParams();
       if (filters.q?.trim()) params.set("q", filters.q.trim());
       if (filters.state?.trim()) params.set("state", filters.state.trim());
+      if (filters.district?.trim()) params.set("district", filters.district.trim());
       if (filters.city?.trim()) params.set("city", filters.city.trim());
       if (filters.mode?.trim()) params.set("mode", filters.mode.trim());
       if (filters.cost?.trim()) params.set("cost", filters.cost.trim());

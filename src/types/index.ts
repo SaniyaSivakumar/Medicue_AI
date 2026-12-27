@@ -235,6 +235,7 @@ export interface CommunityProgram {
   organizer: string;
   description: string;
   location: string;
+  district?: string | null;
   city?: string | null;
   state?: string | null;
   country?: string | null;

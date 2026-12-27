@@ -21,10 +21,14 @@ from app.services.event_discovery.classifier import (
     classify_event,
     compute_dedupe_key,
     compute_event_status,
+    detect_cancellation,
     detect_cost_status,
     detect_delivery_mode,
+    detect_postponement,
     extract_indian_location,
+    is_tentative_schedule,
 )
+from app.services.event_discovery.tn_districts import infer_tn_district_from_text
 from app.services.event_discovery.extractors import (
     DiscoveredEvent,
     parse_aiims_mangalagiri_events_html,
@@ -255,6 +259,7 @@ async def _merge_or_create_event(
         )
     )
     location_text = ev.location or ev.venue
+    has_explicit_location = bool(location_text or city or state or delivery_mode == "online")
     if not location_text:
         if city and state:
             location_text = f"{city}, {state}"
@@ -264,6 +269,22 @@ async def _merge_or_create_event(
             location_text = "Online"
         else:
             location_text = "India (see official source)"
+
+    district = infer_tn_district_from_text(city, location_text, ev.venue, ev.title)
+    organizer_clean = (ev.organizer or "").strip()
+    has_explicit_organizer = bool(organizer_clean)
+    is_cancelled = bool(ev.cancelled or detect_cancellation(ev.title, ev.description))
+    is_postponed = detect_postponement(ev.title, ev.description)
+    is_tentative = is_tentative_schedule(ev.title, ev.description)
+    needs_verification = (
+        not is_cancelled
+        and (
+            is_tentative
+            or is_postponed
+            or not has_explicit_location
+            or not has_explicit_organizer
+        )
+    )
 
     safe_source_url = safe_external_url(ev.source_url) or safe_external_url(source.base_url)
     if not safe_source_url:
@@ -275,14 +296,23 @@ async def _merge_or_create_event(
     dedupe_key = compute_dedupe_key(
         title=ev.title,
         starts_at=ev.starts_at,
-        organizer=ev.organizer,
+        organizer=organizer_clean or source.name,
         location=location_text,
     )
-    computed_status = compute_event_status(
-        ev.starts_at,
-        ends_at,
-        now=now,
-        cancelled=ev.cancelled,
+    computed_status = (
+        "needs_verification"
+        if needs_verification
+        else compute_event_status(
+            ev.starts_at,
+            ends_at,
+            now=now,
+            cancelled=is_cancelled,
+        )
+    )
+    effective_trust = (
+        "needs_verification"
+        if needs_verification
+        else source.trust_level
     )
 
     # Deduplicate by canonical_url, dedupe_key, or exact (title, starts_at)
@@ -309,6 +339,7 @@ async def _merge_or_create_event(
         changed = False
         for attr, value in (
             ("description", ev.description if len(ev.description) > len(existing.description or "") else None),
+            ("district", district if not existing.district else None),
             ("city", city if not existing.city else None),
             ("state", state if not existing.state else None),
             ("venue", ev.venue if not existing.venue else None),
@@ -330,13 +361,28 @@ async def _merge_or_create_event(
             "public_organization": 1,
             "needs_verification": 0,
         }
-        if trust_rank.get(source.trust_level, 0) > trust_rank.get(existing.trust_level or "", 0):
-            existing.trust_level = source.trust_level
+        if trust_rank.get(effective_trust, 0) > trust_rank.get(existing.trust_level or "", 0):
+            existing.trust_level = effective_trust
             changed = True
 
-        if existing.status != "cancelled" and computed_status != existing.status:
-            existing.status = computed_status
+        # Explicit cancellation always wins; postponement moves event out of confirmed upcoming.
+        if is_cancelled and existing.status != "cancelled":
+            existing.status = "cancelled"
             changed = True
+        elif is_postponed and existing.status != "cancelled" and existing.status != "needs_verification":
+            existing.status = "needs_verification"
+            existing.trust_level = "needs_verification"
+            changed = True
+        elif existing.status != "cancelled" and computed_status != existing.status:
+            # Never downgrade an already-verified official event to needs_verification
+            # merely because a secondary feed omits metadata.
+            if not (
+                computed_status == "needs_verification"
+                and existing.trust_level == "official_government"
+                and not is_tentative
+            ):
+                existing.status = computed_status
+                changed = True
 
         existing.last_verified_at = now
         await _upsert_source_link(
@@ -353,9 +399,10 @@ async def _merge_or_create_event(
         id=uuid.uuid4(),
         title=ev.title[:255],
         program_type=program_type,
-        organizer=(ev.organizer or source.name)[:255],
+        organizer=(organizer_clean or source.name)[:255],
         description=ev.description[:4000],
         location=location_text[:255],
+        district=district[:100] if district else None,
         city=city[:100] if city else None,
         state=state[:100] if state else None,
         country=country[:100],
@@ -372,7 +419,7 @@ async def _merge_or_create_event(
         source_name=source.name[:255],
         canonical_url=canon_url,
         poster_url=safe_poster_url,
-        trust_level=source.trust_level,
+        trust_level=effective_trust,
         dedupe_key=dedupe_key,
         published_at=ev.published_at,
         last_verified_at=now,
@@ -491,6 +538,35 @@ async def collect_source_events(
         return run
 
 
+async def expire_past_events(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Mark genuinely expired active/upcoming/ongoing events as completed without deleting records."""
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+
+    res = await db.execute(
+        select(CommunityProgram).where(
+            CommunityProgram.status.in_(("active", "upcoming", "ongoing"))
+        )
+    )
+    updated = 0
+    for program in res.scalars().all():
+        end_ts = program.ends_at
+        if end_ts is None:
+            continue
+        end_utc = end_ts if end_ts.tzinfo else end_ts.replace(tzinfo=timezone.utc)
+        if end_utc < current:
+            program.status = "completed"
+            updated += 1
+    if updated:
+        await db.commit()
+    return updated
+
+
 async def collect_all_enabled_sources(
     db: AsyncSession,
     *,
@@ -510,4 +586,5 @@ async def collect_all_enabled_sources(
         run = await collect_source_events(db, source, bypass_cache=bypass_cache)
         runs.append(run)
 
+    await expire_past_events(db)
     return runs
